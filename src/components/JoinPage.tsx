@@ -187,12 +187,11 @@ export const JoinPage: React.FC<JoinPageProps> = ({ code, onGoHome, onJoined, on
                   </div>
 
                   <div>
-                    <label className="block text-xs font-semibold text-ink mb-1">Your Name *</label>
-                    <input
+                    <label htmlFor="joinpage-your-name-26" className="block text-xs font-semibold text-ink mb-1">Your Name *</label>
+                    <input id="joinpage-your-name-26"
                       type="text"
                       required
-                      autoFocus
-                      value={name}
+                            value={name}
                       onChange={(e) => setName(e.target.value)}
                       placeholder="e.g., Neha Kapoor"
                       className="w-full rounded-xl border border-sandstone bg-alabaster px-3.5 py-2.5 text-sm text-ink focus:border-terra-500 focus:bg-white focus:outline-none"
@@ -200,10 +199,10 @@ export const JoinPage: React.FC<JoinPageProps> = ({ code, onGoHome, onJoined, on
                   </div>
 
                   <div>
-                    <label className="block text-xs font-semibold text-ink mb-1">
+                    <label htmlFor="joinpage-join-date-time-25" className="block text-xs font-semibold text-ink mb-1">
                       Join Date & Time
                     </label>
-                    <input
+                    <input id="joinpage-join-date-time-25"
                       type="datetime-local"
                       value={joinedAt}
                       onChange={(e) => setJoinedAt(e.target.value)}
@@ -213,10 +212,10 @@ export const JoinPage: React.FC<JoinPageProps> = ({ code, onGoHome, onJoined, on
 
                   {bundle.trip.currency === 'INR' && (
                     <div>
-                      <label className="block text-xs font-semibold text-ink mb-1">
+                      <label htmlFor="joinpage-your-upi-id-optional-24" className="block text-xs font-semibold text-ink mb-1">
                         Your UPI ID <span className="font-normal text-stonewarm">(optional)</span>
                       </label>
-                      <input
+                      <input id="joinpage-your-upi-id-optional-24"
                         type="text"
                         value={upiId}
                         onChange={(e) => setUpiId(e.target.value)}

@@ -16,13 +16,22 @@ export function escapeHtml(value: string | null | undefined): string {
   return String(value ?? '').replace(/[&<>"']/g, (ch) => HTML_ESCAPE_MAP[ch] ?? ch);
 }
 
+/** Replaces ASCII control characters (0x00–0x1F, 0x7F) with spaces without control regexes. */
+function replaceControlChars(input: string): string {
+  let out = '';
+  for (let i = 0; i < input.length; i++) {
+    const code = input.charCodeAt(i);
+    out += code <= 0x1f || code === 0x7f ? ' ' : input[i];
+  }
+  return out;
+}
+
 /**
  * Strips ASCII control characters (except spaces) and trims user text before embedding
  * into deep links (e.g., UPI URIs) or single-line labels.
  */
 export function sanitizeSingleLine(value: string | null | undefined, maxLength = 200): string {
-  return String(value ?? '')
-    .replace(/[\u0000-\u001F\u007F]+/g, ' ')
+  return replaceControlChars(String(value ?? ''))
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, maxLength);

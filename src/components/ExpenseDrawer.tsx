@@ -1,14 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
-  BookmarkCheck,
-  Check,
-  Clock,
-  Globe,
   Info,
-  Lock,
-  ShieldAlert,
-  Sparkles,
 } from 'lucide-react';
 import type {
   Expense,
@@ -19,14 +12,10 @@ import type {
   Stop,
   Trip,
 } from '../types';
-import {
-  CATEGORIES,
-  CURRENCIES,
-  getSuggestedFxRate,
-} from '../lib/constants';
+import { getSuggestedFxRate } from '../lib/constants';
+import { computeDraftSplitShares, convertAmountToBaseMinor } from '../lib/expenseSplitLogic';
 import {
   calculateEqualSplit,
-  calculateProportionalSplit,
   checkMemberEligibility,
   formatMoney,
   getCurrencyMeta,
@@ -37,7 +26,11 @@ import {
   validateSplitsSum,
 } from '../lib/math';
 import { ConflictError, saveExpenseWithSplits } from '../lib/api';
-import { Avatar, Badge, Button, CategoryIcon, Drawer, cn } from './ui';
+import { Button, Drawer, cn } from './ui';
+import { ExpenseAmountCard } from './expenses/ExpenseAmountCard';
+import { ExpenseMetaFields } from './expenses/ExpenseMetaFields';
+import { RoundingProofBar } from './expenses/RoundingProofBar';
+import { SplitParticipantRow } from './expenses/SplitParticipantRow';
 
 interface ExpenseDrawerProps {
   open: boolean;
@@ -260,83 +253,53 @@ export const ExpenseDrawer: React.FC<ExpenseDrawerProps> = ({
     }
   };
 
-  // Compute deterministic base-currency minor units
-  const origAmountCents = useMemo(
-    () => parseMoneyToMinor(amountInput, useForeignCurrency ? origCurrency : baseCurrency),
-    [amountInput, useForeignCurrency, origCurrency, baseCurrency]
+  // Compute deterministic base-currency minor units via shared expenseSplitLogic helper
+  const conversion = useMemo(
+    () =>
+      convertAmountToBaseMinor(
+        amountInput,
+        useForeignCurrency ? origCurrency : baseCurrency,
+        baseCurrency,
+        fxRateInput
+      ),
+    [amountInput, useForeignCurrency, origCurrency, baseCurrency, fxRateInput]
   );
+  const origAmountCents = conversion.origCents;
+  const fxRate = conversion.rate > 0 ? conversion.rate : 1;
+  const totalCents = conversion.baseCents;
 
-  const fxRate = useMemo(() => {
-    const n = parseFloat(fxRateInput);
-    return Number.isFinite(n) && n > 0 ? n : 1;
-  }, [fxRateInput]);
-
-  const totalCents = useMemo(() => {
-    if (!useForeignCurrency || origCurrency === baseCurrency) {
-      return parseMoneyToMinor(amountInput, baseCurrency);
-    }
-    const origDecimals = getCurrencyMeta(origCurrency).decimals;
-    const baseDecimals = baseMeta.decimals;
-    const origMajor = origAmountCents / 10 ** origDecimals;
-    return Math.round(origMajor * fxRate * 10 ** baseDecimals);
-  }, [useForeignCurrency, origCurrency, baseCurrency, amountInput, origAmountCents, fxRate, baseMeta.decimals]);
-
-  // Compute deterministic splits based on selected splitType
+  // Compute deterministic splits via shared expenseSplitLogic helper (zero duplicated math)
   const computed = useMemo(() => {
     const activeIds = selectedIds.filter((id) => members.some((m) => m.id === id));
-    if (splitType === 'equal') {
-      const { shares, remainderCount } = calculateEqualSplit(totalCents, activeIds);
-      const rows: SplitDraftInput[] = activeIds.map((id) => ({
-        member_id: id,
-        share_cents: shares[id] ?? 0,
-        override: !eligibilityMap[id]?.eligible && overrideIds.includes(id),
-      }));
-      return { rows, shares, remainderCount, pctSum: 100 };
+    const shareInputStrings: Record<string, string> = {};
+    for (const id of activeIds) {
+      shareInputStrings[id] = String(Math.max(0, shareWeights[id] ?? 1));
     }
-
-    if (splitType === 'exact') {
-      const shares: Record<string, number> = {};
-      const rows: SplitDraftInput[] = activeIds.map((id) => {
-        const c = parseMoneyToMinor(exactInputs[id] ?? '0', baseCurrency);
-        shares[id] = c;
-        return {
-          member_id: id,
-          share_cents: c,
-          override: !eligibilityMap[id]?.eligible && overrideIds.includes(id),
-        };
-      });
-      return { rows, shares, remainderCount: 0, pctSum: 100 };
-    }
-
-    if (splitType === 'percentage') {
-      const weights = activeIds.map((id) => ({
-        memberId: id,
-        weight: Math.max(0, parseFloat(pctInputs[id] ?? '0') || 0),
-      }));
-      const pctSum = Math.round(weights.reduce((acc, w) => acc + w.weight, 0) * 100) / 100;
-      const { shares, remainderCount } = calculateProportionalSplit(totalCents, weights);
-      const rows: SplitDraftInput[] = activeIds.map((id) => ({
-        member_id: id,
-        share_cents: shares[id] ?? 0,
-        override: !eligibilityMap[id]?.eligible && overrideIds.includes(id),
-        weight: Math.max(0, parseFloat(pctInputs[id] ?? '0') || 0),
-      }));
-      return { rows, shares, remainderCount, pctSum };
-    }
-
-    // Weighted shares
-    const weights = activeIds.map((id) => ({
-      memberId: id,
-      weight: Math.max(0, shareWeights[id] ?? 1),
-    }));
-    const { shares, remainderCount } = calculateProportionalSplit(totalCents, weights);
+    const draft = computeDraftSplitShares({
+      splitType,
+      totalCents,
+      selectedIds: activeIds,
+      baseCurrency,
+      exactInputs,
+      pctInputs,
+      shareInputs: shareInputStrings,
+    });
     const rows: SplitDraftInput[] = activeIds.map((id) => ({
       member_id: id,
-      share_cents: shares[id] ?? 0,
+      share_cents: draft.shares[id] ?? 0,
       override: !eligibilityMap[id]?.eligible && overrideIds.includes(id),
-      weight: Math.max(0, shareWeights[id] ?? 1),
+      ...(splitType === 'percentage'
+        ? { weight: Math.max(0, parseFloat(pctInputs[id] ?? '0') || 0) }
+        : splitType === 'shares'
+          ? { weight: Math.max(0, shareWeights[id] ?? 1) }
+          : {}),
     }));
-    return { rows, shares, remainderCount, pctSum: 100 };
+    return {
+      rows,
+      shares: draft.shares,
+      remainderCount: draft.remainderCount,
+      pctSum: splitType === 'percentage' ? draft.pctSum : 100,
+    };
   }, [
     selectedIds,
     members,
@@ -534,236 +497,54 @@ export const ExpenseDrawer: React.FC<ExpenseDrawerProps> = ({
           </div>
         )}
 
-        {/* Huge Quick Amount Entry */}
-        <div className="rounded-2xl border border-sandstone bg-alabaster p-4">
-          <div className="flex items-center justify-between mb-1.5">
-            <label className="text-[11px] font-bold uppercase tracking-wider text-stonewarm">
-              Amount ({useForeignCurrency ? origCurrency : baseCurrency})
-            </label>
-            <button
-              type="button"
-              onClick={() => {
-                const next = !useForeignCurrency;
-                setUseForeignCurrency(next);
-                if (next) {
-                  const defaultFxCurr = baseCurrency === 'USD' ? 'EUR' : 'USD';
-                  setOrigCurrency(defaultFxCurr);
-                  setFxRateInput(String(getSuggestedFxRate(defaultFxCurr, baseCurrency)));
-                }
-              }}
-              className={cn(
-                'inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-medium border transition-colors',
-                useForeignCurrency
-                  ? 'border-indigo-300 bg-indigo-50 text-indigo-700'
-                  : 'border-sandstone bg-white text-stonewarm hover:text-ink'
-              )}
-            >
-              <Globe className="w-3 h-3" />
-              {useForeignCurrency ? 'Foreign FX On' : 'Foreign currency?'}
-            </button>
-          </div>
-          <div className="flex items-baseline gap-2">
-            <span className="font-mono text-2xl font-semibold text-stonewarm">{inputSymbol}</span>
-            <input
-              type="text"
-              inputMode="decimal"
-              autoFocus
-              required
-              value={amountInput}
-              onChange={(e) => setAmountInput(e.target.value)}
-              placeholder="0.00"
-              className="w-full bg-transparent font-mono text-3xl font-bold text-ink tabular-nums placeholder:text-sanddark focus:outline-none"
-            />
-          </div>
+        <ExpenseAmountCard
+          amountInput={amountInput}
+          inputSymbol={inputSymbol}
+          baseCurrency={baseCurrency}
+          origCurrency={origCurrency}
+          useForeignCurrency={useForeignCurrency}
+          fxRateInput={fxRateInput}
+          totalCents={totalCents}
+          onAmountChange={setAmountInput}
+          onToggleForeignCurrency={(next) => {
+            setUseForeignCurrency(next);
+            if (next) {
+              const defaultFxCurr = baseCurrency === 'USD' ? 'EUR' : 'USD';
+              setOrigCurrency(defaultFxCurr);
+              setFxRateInput(String(getSuggestedFxRate(defaultFxCurr, baseCurrency)));
+            }
+          }}
+          onOrigCurrencyChange={(code, rate) => {
+            setOrigCurrency(code);
+            setFxRateInput(rate);
+          }}
+          onFxRateChange={setFxRateInput}
+        />
 
-          {useForeignCurrency && (
-            <div className="mt-3 pt-3 border-t border-sandstone grid grid-cols-2 gap-2.5 text-xs">
-              <div>
-                <label className="text-[10px] font-semibold text-stonewarm uppercase">Paid Currency</label>
-                <select
-                  value={origCurrency}
-                  onChange={(e) => {
-                    const code = e.target.value;
-                    setOrigCurrency(code);
-                    setFxRateInput(String(getSuggestedFxRate(code, baseCurrency)));
-                  }}
-                  className="mt-0.5 w-full rounded-lg border border-sandstone bg-white px-2.5 py-1.5 text-xs font-medium text-ink"
-                >
-                  {CURRENCIES.map((c) => (
-                    <option key={c.code} value={c.code}>
-                      {c.code} ({c.symbol}) — {c.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="text-[10px] font-semibold text-stonewarm uppercase">
-                  1 {origCurrency} = ? {baseCurrency}
-                </label>
-                <input
-                  type="number"
-                  step="any"
-                  min="0.0001"
-                  value={fxRateInput}
-                  onChange={(e) => setFxRateInput(e.target.value)}
-                  className="mt-0.5 w-full rounded-lg border border-sandstone bg-white px-2.5 py-1.5 text-xs font-mono tabular-nums text-ink"
-                />
-              </div>
-              <div className="col-span-2 flex items-center justify-between rounded-lg bg-white border border-sandstone px-2.5 py-1.5 text-xs">
-                <span className="text-stonewarm">Locked base amount ({baseCurrency}):</span>
-                <strong className="font-mono tabular-nums text-ink">
-                  {formatMoney(totalCents, baseCurrency, { alwaysShowDecimals: true })}
-                </strong>
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* Title */}
-        <div>
-          <label className="block text-xs font-semibold text-ink mb-1">What was it for? *</label>
-          <input
-            type="text"
-            required
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            placeholder="e.g., Dinner at Chokhi Dhani, Jaipur hotel, Scooter rental..."
-            className="w-full rounded-xl border border-sandstone bg-alabaster px-3.5 py-2.5 text-sm text-ink placeholder:text-stonewarm/70 focus:border-terra-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-terra-500/20"
-          />
-        </div>
-
-        {/* Category Pills */}
-        <div>
-          <label className="block text-xs font-semibold text-ink mb-1.5">Category</label>
-          <div className="grid grid-cols-3 gap-1.5">
-            {CATEGORIES.map((c) => {
-              const active = category === c.id;
-              return (
-                <button
-                  key={c.id}
-                  type="button"
-                  onClick={() => setCategory(c.id)}
-                  style={
-                    active
-                      ? { backgroundColor: c.bg, borderColor: c.color, color: c.text }
-                      : undefined
-                  }
-                  className={cn(
-                    'flex items-center gap-1.5 rounded-xl border px-2.5 py-2 text-xs font-medium transition-all',
-                    active
-                      ? 'font-semibold shadow-sm'
-                      : 'border-sandstone bg-white text-slatewarm hover:bg-alabaster'
-                  )}
-                >
-                  <CategoryIcon category={c.id} className="w-3.5 h-3.5 shrink-0" />
-                  <span className="truncate">{c.label.split(' ')[0]}</span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Date, Optional Time & Fixed Cost Toggle */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div>
-            <div className="flex items-center justify-between mb-1">
-              <label className="text-xs font-semibold text-ink">
-                Date {dayNum && dayNum > 0 ? <span className="text-terra-600 font-normal">· Day {dayNum}</span> : ''}
-              </label>
-              <button
-                type="button"
-                onClick={() => handleDateOrTimeChange(spentOn, spentTime, !hasExplicitTime)}
-                className="text-[10px] font-medium text-stonewarm hover:text-terra-600 inline-flex items-center gap-0.5"
-              >
-                <Clock className="w-2.5 h-2.5" />
-                {hasExplicitTime ? 'Hide time' : '+ Time'}
-              </button>
-            </div>
-            <div className="flex gap-1.5">
-              <input
-                type="date"
-                required
-                value={spentOn}
-                onChange={(e) => handleDateOrTimeChange(e.target.value, spentTime, hasExplicitTime)}
-                className="flex-1 rounded-xl border border-sandstone bg-alabaster px-3 py-2 text-xs font-mono text-ink focus:border-terra-500 focus:bg-white focus:outline-none"
-              />
-              {hasExplicitTime && (
-                <input
-                  type="time"
-                  value={spentTime}
-                  onChange={(e) => handleDateOrTimeChange(spentOn, e.target.value, true)}
-                  className="w-24 rounded-xl border border-sandstone bg-alabaster px-2 py-2 text-xs font-mono text-ink focus:border-terra-500 focus:bg-white focus:outline-none"
-                />
-              )}
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold text-ink mb-1">Linked Stop (optional)</label>
-            <select
-              value={stopId}
-              onChange={(e) => setStopId(e.target.value)}
-              className="w-full rounded-xl border border-sandstone bg-alabaster px-3 py-2 text-xs text-ink focus:border-terra-500 focus:bg-white focus:outline-none"
-            >
-              <option value="">General / En-route</option>
-              {orderedStops.map((s, i) => (
-                <option key={s.id} value={s.id}>
-                  {i + 1}. {s.name}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-
-        {/* Fixed / Inherent Upfront Cost Switch */}
-        <label className="flex items-center justify-between gap-3 rounded-xl border border-sandstone bg-alabaster/70 px-3.5 py-2.5 cursor-pointer hover:bg-linen/60 transition-colors">
-          <div className="flex items-center gap-2.5">
-            <BookmarkCheck className={cn('w-4 h-4 shrink-0', isFixed ? 'text-amber-600' : 'text-stonewarm')} />
-            <div>
-              <div className="text-xs font-semibold text-ink">Fixed / Upfront Booking Cost</div>
-              <div className="text-[11px] text-stonewarm">
-                Pre-booked hotel, train tickets, rental car, or shared passes
-              </div>
-            </div>
-          </div>
-          <input
-            type="checkbox"
-            checked={isFixed}
-            onChange={(e) => setIsFixed(e.target.checked)}
-            className="h-4 w-4 accent-terra-600 rounded"
-          />
-        </label>
-
-        {/* Paid By */}
-        <div>
-          <label className="block text-xs font-semibold text-ink mb-1.5">Paid By *</label>
-          <div className="flex flex-wrap gap-1.5">
-            {members.map((m) => {
-              const active = payerId === m.id;
-              return (
-                <button
-                  key={m.id}
-                  type="button"
-                  onClick={() => setPayerId(m.id)}
-                  className={cn(
-                    'inline-flex items-center gap-1.5 rounded-full border pl-1 pr-3 py-1 text-xs font-medium transition-all',
-                    active
-                      ? 'border-ink bg-ink text-white shadow-sm'
-                      : 'border-sandstone bg-white text-slatewarm hover:bg-alabaster'
-                  )}
-                >
-                  <Avatar name={m.name} color={m.avatar_color} size="xs" />
-                  <span>{m.name.split(' ')[0]}</span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
+        <ExpenseMetaFields
+          title={title}
+          category={category}
+          spentOn={spentOn}
+          spentTime={spentTime}
+          hasExplicitTime={hasExplicitTime}
+          dayNum={dayNum}
+          stopId={stopId}
+          orderedStops={orderedStops}
+          isFixed={isFixed}
+          payerId={payerId}
+          members={members}
+          onTitleChange={setTitle}
+          onCategoryChange={setCategory}
+          onDateOrTimeChange={handleDateOrTimeChange}
+          onStopChange={setStopId}
+          onFixedChange={setIsFixed}
+          onPayerChange={setPayerId}
+        />
 
         {/* Split Type Segmented Control */}
         <div>
           <div className="flex items-center justify-between mb-1.5">
-            <label className="text-xs font-semibold text-ink">Split Method</label>
+            <span id="expensed-split-method-102" className="text-xs font-semibold text-ink">Split Method</span>
             {splitType === 'exact' && totalCents > 0 && selectedIds.length > 0 && (
               <button
                 type="button"
@@ -849,238 +630,45 @@ export const ExpenseDrawer: React.FC<ExpenseDrawerProps> = ({
             </button>
           </div>
 
-          {members.map((m) => {
-            const elig = eligibilityMap[m.id];
-            const isSelected = selectedIds.includes(m.id);
-            const isOverridden = !elig.eligible && isSelected;
-            const shareCents = computed.shares[m.id] ?? 0;
-
-            return (
-              <div
-                key={m.id}
-                className={cn(
-                  'flex items-center justify-between gap-2.5 rounded-xl border px-3 py-2 transition-all',
-                  isOverridden
-                    ? 'border-amber-300 bg-amber-50/70'
-                    : isSelected
-                      ? 'border-sandstone bg-white shadow-sm'
-                      : 'border-sandstone/60 bg-alabaster/60 opacity-75'
-                )}
-              >
-                <button
-                  type="button"
-                  onClick={() => toggleMember(m)}
-                  className="flex items-center gap-2.5 min-w-0 flex-1 text-left"
-                >
-                  <span
-                    className={cn(
-                      'flex h-5 w-5 shrink-0 items-center justify-center rounded-md border transition-colors',
-                      isOverridden
-                        ? 'border-amber-600 bg-amber-600 text-white'
-                        : isSelected
-                          ? 'border-terra-600 bg-terra-600 text-white'
-                          : !elig.eligible && !isAdmin
-                            ? 'border-sanddark bg-linen text-stonewarm'
-                            : 'border-sanddark bg-white'
-                    )}
-                  >
-                    {isSelected ? (
-                      <Check className="w-3 h-3 stroke-[3]" />
-                    ) : !elig.eligible && !isAdmin ? (
-                      <Lock className="w-2.5 h-2.5" />
-                    ) : null}
-                  </span>
-                  <Avatar name={m.name} color={m.avatar_color} size="xs" dimmed={!isSelected} />
-                  <div className="min-w-0">
-                    <div className="text-xs font-semibold text-ink truncate flex items-center gap-1.5">
-                      <span>{m.name}</span>
-                      {m.id === payerId && (
-                        <span className="text-[9px] font-bold uppercase tracking-wide text-tealdeep-700 bg-tealdeep-50 px-1.5 py-0.2 rounded-full">
-                          Payer
-                        </span>
-                      )}
-                    </div>
-                    {!elig.eligible && (
-                      <div className="text-[10px] text-amber-800 flex items-center gap-1">
-                        {isOverridden ? (
-                          <>
-                            <ShieldAlert className="w-2.5 h-2.5" />
-                            Admin override · {elig.label}
-                          </>
-                        ) : (
-                          <span>
-                            {elig.label}
-                            {isAdmin ? ' · tap to override' : ''}
-                          </span>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                </button>
-
-                {/* Right-side share input or live calculated readout */}
-                {isSelected ? (
-                  <div className="shrink-0 flex items-center gap-1.5">
-                    {splitType === 'exact' && (
-                      <>
-                        <div className="relative">
-                          <span className="absolute left-2 top-1/2 -translate-y-1/2 text-[11px] font-mono text-stonewarm">
-                            {baseMeta.symbol}
-                          </span>
-                          <input
-                            type="text"
-                            inputMode="decimal"
-                            value={exactInputs[m.id] ?? ''}
-                            onChange={(e) =>
-                              setExactInputs((prev) => ({ ...prev, [m.id]: e.target.value }))
-                            }
-                            placeholder="0"
-                            className="w-24 rounded-lg border border-sandstone bg-alabaster pl-5 pr-2 py-1 text-right text-xs font-mono tabular-nums text-ink focus:border-terra-500 focus:bg-white focus:outline-none"
-                          />
-                        </div>
-                        {sumCheck.diffCents !== 0 && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const cur = parseMoneyToMinor(exactInputs[m.id] ?? '0', baseCurrency);
-                              const next = Math.max(0, cur + sumCheck.diffCents);
-                              setExactInputs((prev) => ({
-                                ...prev,
-                                [m.id]: minorToInputString(next, baseCurrency),
-                              }));
-                            }}
-                            title="Assign remaining difference to this person"
-                            className="text-[10px] font-medium px-1.5 py-1 rounded bg-linen hover:bg-terra-100 text-terra-700"
-                          >
-                            Fit
-                          </button>
-                        )}
-                      </>
-                    )}
-
-                    {splitType === 'percentage' && (
-                      <div className="flex items-center gap-1.5">
-                        <div className="relative">
-                          <input
-                            type="number"
-                            step="0.1"
-                            min="0"
-                            max="100"
-                            value={pctInputs[m.id] ?? ''}
-                            onChange={(e) =>
-                              setPctInputs((prev) => ({ ...prev, [m.id]: e.target.value }))
-                            }
-                            className="w-16 rounded-lg border border-sandstone bg-alabaster pl-2 pr-5 py-1 text-right text-xs font-mono tabular-nums text-ink focus:border-terra-500 focus:bg-white focus:outline-none"
-                          />
-                          <span className="absolute right-1.5 top-1/2 -translate-y-1/2 text-[10px] text-stonewarm">
-                            %
-                          </span>
-                        </div>
-                        <span className="w-16 text-right text-[11px] font-mono tabular-nums text-slatewarm">
-                          {formatMoney(shareCents, baseCurrency)}
-                        </span>
-                      </div>
-                    )}
-
-                    {splitType === 'shares' && (
-                      <div className="flex items-center gap-1.5">
-                        <div className="inline-flex items-center rounded-lg border border-sandstone bg-alabaster">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setShareWeights((prev) => ({
-                                ...prev,
-                                [m.id]: Math.max(0.5, (prev[m.id] ?? 1) - 0.5),
-                              }))
-                            }
-                            className="px-1.5 py-0.5 text-xs text-slatewarm hover:text-ink"
-                          >
-                            −
-                          </button>
-                          <span className="px-1.5 text-[11px] font-mono tabular-nums font-semibold text-ink">
-                            {shareWeights[m.id] ?? 1}×
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setShareWeights((prev) => ({
-                                ...prev,
-                                [m.id]: (prev[m.id] ?? 1) + 0.5,
-                              }))
-                            }
-                            className="px-1.5 py-0.5 text-xs text-slatewarm hover:text-ink"
-                          >
-                            +
-                          </button>
-                        </div>
-                        <span className="w-16 text-right text-[11px] font-mono tabular-nums text-slatewarm">
-                          {formatMoney(shareCents, baseCurrency)}
-                        </span>
-                      </div>
-                    )}
-
-                    {splitType === 'equal' && (
-                      <span className="text-xs font-mono font-semibold tabular-nums text-ink">
-                        {formatMoney(shareCents, baseCurrency)}
-                      </span>
-                    )}
-                  </div>
-                ) : (
-                  <span className="text-[11px] text-stonewarm shrink-0">
-                    {!elig.eligible && isAdmin ? (
-                      <Badge tone="amber" className="text-[10px]">
-                        Override
-                      </Badge>
-                    ) : (
-                      'Excluded'
-                    )}
-                  </span>
-                )}
-              </div>
-            );
-          })}
+          {members.map((m) => (
+            <SplitParticipantRow
+              key={m.id}
+              member={m}
+              elig={eligibilityMap[m.id]}
+              isSelected={selectedIds.includes(m.id)}
+              isAdmin={isAdmin}
+              isPayer={m.id === payerId}
+              splitType={splitType}
+              shareCents={computed.shares[m.id] ?? 0}
+              baseCurrency={baseCurrency}
+              currencySymbol={baseMeta.symbol}
+              diffCents={sumCheck.diffCents}
+              exactValue={exactInputs[m.id] ?? ''}
+              pctValue={pctInputs[m.id] ?? ''}
+              shareWeight={shareWeights[m.id] ?? 1}
+              onToggle={toggleMember}
+              onExactChange={(val) => setExactInputs((prev) => ({ ...prev, [m.id]: val }))}
+              onPctChange={(val) => setPctInputs((prev) => ({ ...prev, [m.id]: val }))}
+              onShareWeightChange={(w) => setShareWeights((prev) => ({ ...prev, [m.id]: w }))}
+            />
+          ))}
         </div>
 
-        {/* Exact Integer Rounding Proof Bar */}
-        {totalCents > 0 && (
-          <div
-            className={cn(
-              'rounded-xl border px-3 py-2 text-xs flex flex-wrap items-center justify-between gap-2',
-              sumCheck.valid && (splitType !== 'percentage' || Math.abs(computed.pctSum - 100) <= 0.05)
-                ? 'border-emerald-200 bg-tealdeep-50/60 text-tealdeep-700'
-                : 'border-rose-200 bg-rose-50 text-rose-800'
-            )}
-          >
-            <span className="font-mono tabular-nums font-semibold">
-              Sum: {formatMoney(sumCheck.sumCents, baseCurrency, { alwaysShowDecimals: true })} /{' '}
-              {formatMoney(totalCents, baseCurrency, { alwaysShowDecimals: true })}
-              {splitType === 'percentage' ? ` (${computed.pctSum}%)` : ''}
-            </span>
-            <span className="text-[11px]">
-              {sumCheck.valid && (splitType !== 'percentage' || Math.abs(computed.pctSum - 100) <= 0.05) ? (
-                computed.remainderCount > 0 ? (
-                  <span className="inline-flex items-center gap-1">
-                    <Sparkles className="w-3 h-3" />
-                    Exact +{computed.remainderCount} minor unit{computed.remainderCount > 1 ? 's' : ''} balanced
-                  </span>
-                ) : (
-                  'Exact match ✓'
-                )
-              ) : splitType === 'percentage' && Math.abs(computed.pctSum - 100) > 0.05 ? (
-                `${(100 - computed.pctSum).toFixed(1)}% remaining`
-              ) : sumCheck.diffCents > 0 ? (
-                `${formatMoney(sumCheck.diffCents, baseCurrency, { alwaysShowDecimals: true })} left`
-              ) : (
-                `${formatMoney(Math.abs(sumCheck.diffCents), baseCurrency, { alwaysShowDecimals: true })} over`
-              )}
-            </span>
-          </div>
-        )}
+        <RoundingProofBar
+          totalCents={totalCents}
+          sumCents={sumCheck.sumCents}
+          diffCents={sumCheck.diffCents}
+          valid={sumCheck.valid}
+          splitType={splitType}
+          pctSum={computed.pctSum}
+          remainderCount={computed.remainderCount}
+          baseCurrency={baseCurrency}
+        />
 
         {/* Notes */}
         <div>
-          <label className="block text-xs font-semibold text-ink mb-1">Notes / Receipt Ref (optional)</label>
-          <input
+          <label htmlFor="expensed-notes-receipt-ref-option-101" className="block text-xs font-semibold text-ink mb-1">Notes / Receipt Ref (optional)</label>
+          <input id="expensed-notes-receipt-ref-option-101"
             type="text"
             value={notes}
             onChange={(e) => setNotes(e.target.value)}

@@ -4,6 +4,8 @@
 > Built solo via purely AI-powered prompting within the event window.
 
 **Live Production App:** [`https://tripsplit-chi-topaz.vercel.app`](https://tripsplit-chi-topaz.vercel.app)  
+**GitHub Repository:** [`https://github.com/xeno2510/tripsplit`](https://github.com/xeno2510/tripsplit) · **License:** [MIT](LICENSE)  
+**CI Status:** [![CI — Lint, Typecheck, Test & Build](https://github.com/xeno2510/tripsplit/actions/workflows/ci.yml/badge.svg)](https://github.com/xeno2510/tripsplit/actions/workflows/ci.yml)  
 **Pre-filled Demo Codes:**
 - **`RAJ2026`** — *Rajasthan Heritage Circuit* (**Active**, 6 days, Delhi → Jaipur → Ajmer → Pushkar → Udaipur, 4 travelers including Day-4 late joiner Neha Kapoor, 12 expenses totaling **₹32,020.00**)
 - **`GOA2026`** — *Goa Coastal Escape* (**Closed Final Report**, 4 days, Mumbai → Anjuna → Old Goa → Palolem, 4 travelers including Day-2 early leaver Kabir Rao + `$120 USD → ₹10,140 INR` FX conversion + recorded UPI settlement)
@@ -169,7 +171,7 @@ Per hackathon declaration requirements, all third-party open-source packages use
 ### Steps
 ```bash
 # 1. Clone the repository
-git clone <your-repo-url>
+git clone https://github.com/xeno2510/tripsplit.git
 cd tripsplit
 
 # 2. Install dependencies
@@ -182,8 +184,10 @@ cp .env.example .env
 # 4. Initialize the PostgreSQL schema & RPCs
 # Paste supabase/schema.sql into the Supabase SQL Editor and run it once.
 
-# 5. Run deterministic math & settlement unit tests (9 suites incl. 150-case fuzz)
-npm test
+# 5. Run ESLint, strict typecheck, and deterministic Vitest suites with coverage
+npm run lint
+npm run typecheck
+npm run test:coverage
 
 # 6. Start the development server
 npm run dev
@@ -199,42 +203,119 @@ If these variables are missing, the app displays a clear setup screen rather tha
 
 ---
 
-## 8. Project Structure
+## 8. Architecture & Project Structure
+
+```mermaid
+flowchart LR
+  subgraph Client["React 18 + Vite 6 SPA (44.6 kB initial gzip)"]
+    Router["App.tsx (Lazy Routes + ErrorBoundary)"]
+    Tabs["TripWorkspace (Lazy Route/Expenses/Balances/Analysis/Group)"]
+    Modals["Focused Modals & Accessible ConfirmDialog"]
+    Engine["Deterministic Integer Math Engine (src/lib/math, settlement, analytics)"]
+    Router --> Tabs --> Modals
+    Tabs --> Engine
+  end
+
+  subgraph DataLayer["Domain API Layer (src/lib/api/*)"]
+    TripsAPI["trips.ts"]
+    MembersAPI["members.ts"]
+    StopsAPI["stops.ts"]
+    ExpensesAPI["expenses.ts"]
+    Realtime["realtime.ts (CDC + Presence)"]
+  end
+
+  subgraph Supabase["Supabase PostgreSQL 17 (ap-south-1)"]
+    Tables["8 Normalized Tables + CHECK Constraints"]
+    RPCs["ACID RPCs (search_path = public, FOR UPDATE locking)"]
+    RT["Supabase Realtime Publication"]
+  end
+
+  Tabs --> DataLayer
+  DataLayer --> Tables
+  DataLayer --> RPCs
+  Realtime <--> RT
+```
 
 ```text
 tripsplit/
-├── docs/screenshots/         # Captured desktop & mobile UI screenshots
+├── .github/workflows/ci.yml      # GitHub Actions: lint, typecheck, test:coverage, build, audit
+├── docs/screenshots/             # Verified desktop & mobile UI screenshots
 ├── supabase/
-│   └── schema.sql            # Full PostgreSQL 17 schema, RLS, Realtime & ACID RPCs
+│   └── schema.sql                # PostgreSQL 17 DDL, RLS, Realtime & ACID RPCs (7/7 pinned search_path)
 ├── src/
 │   ├── components/
-│   │   ├── AnalysisTab.tsx   # End-of-trip charts, reconciliation table & exports
-│   │   ├── BalancesTab.tsx   # Diverging balances, UPI settlement & SVG debt graph
-│   │   ├── ExpenseDrawer.tsx # Quick-add/edit drawer with auto fairness & FX
-│   │   ├── ExpensesTab.tsx   # Participation timeline ribbon & day-grouped ledger
-│   │   ├── GroupTab.tsx      # Roster, roles, checklist, settings & activity log
-│   │   ├── JoinPage.tsx      # Shareable /join/:code invite onboarding flow
-│   │   ├── LandingPage.tsx   # Sunlit editorial landing & live trip directory
-│   │   ├── Modals.tsx        # Create Trip, Invite QR, UPI QR, Close & Edge-Case Lab
-│   │   ├── RouteMap.tsx      # Leaflet map + automatic SVG schematic fallback
-│   │   ├── RouteTab.tsx      # Multi-stop timeline, DnD reorder & Local Guide drawer
-│   │   ├── TripWorkspace.tsx # Realtime workspace shell, Presence & mobile nav
-│   │   └── ui.tsx            # Shared design-system primitives
+│   │   ├── analysis/
+│   │   │   └── LedgerAndSettlement.tsx   # Per-person reconciliation table & minimized settlement plan
+│   │   ├── balances/
+│   │   │   └── DebtFlowGraph.tsx         # Memoized circular before/after SVG debt graph
+│   │   ├── expenses/
+│   │   │   ├── ExpenseAmountCard.tsx     # Amount, multi-currency FX & category chip selector
+│   │   │   ├── ExpenseMetaFields.tsx     # Expense title, date/time, fixed-cost toggle & payer/stop pickers
+│   │   │   ├── ParticipationRibbon.tsx   # Visual member trip-window timeline ribbon
+│   │   │   ├── RoundingProofBar.tsx      # Live integer minor-unit rounding proof banner
+│   │   │   └── SplitParticipantRow.tsx   # Individual member split row with eligibility badge & override
+│   │   ├── group/
+│   │   │   ├── ChecklistCard.tsx         # Shared trip packing & task checklist with assignee picker
+│   │   │   ├── GroupActivityCard.tsx     # Shareable invite card + live activity audit log
+│   │   │   ├── MemberModals.tsx          # Add/join member & edit member profile modals
+│   │   │   └── TripSettingsCard.tsx      # Admin trip settings, close/reopen & demo reset card
+│   │   ├── landing/
+│   │   │   └── FeaturedHeroCard.tsx      # Interactive Rajasthan demo preview card on landing page
+│   │   ├── modals/                       # Focused modal dialogs (Create, Invite, UPI QR, Close, Judge Lab)
+│   │   ├── route/
+│   │   │   ├── LegConnector.tsx          # Interactive leg connector with travel mode menu & mid-route insert
+│   │   │   ├── LocalGuideDrawer.tsx      # Curated destination attractions, local food & tips
+│   │   │   ├── RouteSidebar.tsx          # Live member balance snapshot & checklist preview sidebar
+│   │   │   └── StopEditorDrawer.tsx      # Add / insert / edit stop drawer with geocoding autocomplete
+│   │   ├── workspace/
+│   │   │   ├── KpiSummaryStrip.tsx       # Semantic KPI metric buttons & accessible budget gauge
+│   │   │   └── WorkspaceHeader.tsx       # Sticky top bar, Realtime sync badge, Presence & role switcher
+│   │   ├── AnalysisTab.tsx               # End-of-trip charts, reconciliation & export orchestration
+│   │   ├── BalancesTab.tsx               # Diverging balances & settlement recording
+│   │   ├── ErrorBoundary.tsx             # Accessible top-level crash recovery boundary
+│   │   ├── ExpenseDrawer.tsx             # Quick-add/edit drawer wired to pure expenseSplitLogic.ts
+│   │   ├── ExpensesTab.tsx               # Deferred-search filter bar & day-grouped expense ledger
+│   │   ├── GroupTab.tsx                  # Roster, roles, checklist & admin settings orchestration
+│   │   ├── JoinPage.tsx                  # Shareable /join/:code invite onboarding flow
+│   │   ├── LandingPage.tsx               # Sunlit editorial landing & live trip directory
+│   │   ├── Modals.tsx                    # Barrel re-export for ./modals/*
+│   │   ├── RouteMap.tsx                  # DOM-safe Leaflet map + automatic SVG schematic fallback
+│   │   ├── RouteTab.tsx                  # Multi-stop timeline, DnD + keyboard reorder
+│   │   ├── TripWorkspace.tsx             # Realtime workspace shell & WAI-ARIA tablist
+│   │   ├── components.test.tsx           # React SSR & WCAG ARIA component contract tests (9 tests)
+│   │   └── ui.tsx                        # Design-system primitives + focus-trapped Modal/Drawer/ConfirmDialog
+│   ├── data/
+│   │   └── cityCatalog.ts                # 40+ curated offline-first Indian & global destination guides
+│   ├── hooks/
+│   │   └── useConfirm.ts                 # Promise-based accessible replacement for window.confirm()
 │   ├── lib/
-│   │   ├── api.ts            # Supabase CRUD, RPC wrappers & Realtime subscriptions
-│   │   ├── cities.ts         # 40+ curated city guides, Haversine & Nominatim fallback
-│   │   ├── constants.ts      # Currencies, FX defaults, categories & travel modes
-│   │   ├── math.ts           # Deterministic integer splits & optimal DP solver
-│   │   ├── math.test.ts      # Vitest suite (9/9 passing, incl. 150-case fuzz test)
-│   │   ├── qr.ts             # UPI deep links, QR data URLs, CSV/JSON/WhatsApp export
-│   │   └── supabase.ts       # Safe Supabase client initialization
-│   ├── types/index.ts        # Strict TypeScript database & domain interfaces
-│   ├── App.tsx               # History API SPA router & global state
-│   ├── index.css             # Tailwind layers, topo texture & A4 print stylesheet
-│   └── main.tsx              # React 18 bootstrap
-├── .env.example              # Safe environment variable template
-├── DEMO_SCRIPT.md            # 2-minute walkthrough script for judging video
-└── vercel.json               # SPA rewrites & security headers
+│   │   ├── api/                          # Domain-split Supabase modules (trips, members, stops, expenses, activity)
+│   │   ├── analytics.ts                  # Trip KPI, category, daily, stop & settlement analytics
+│   │   ├── api.ts                        # Barrel re-export for ./api/*, storage, realtime & errors
+│   │   ├── apiErrors.ts                  # Typed ConflictError & PostgreSQL error sanitizer
+│   │   ├── cities.ts                     # Haversine distance, transit ETA & Nominatim graceful fallback
+│   │   ├── constants.ts                  # Currencies, FX defaults, categories & travel modes
+│   │   ├── expenseSplitLogic.ts          # Pure FX conversion & 4-mode split draft calculator
+│   │   ├── format.ts                     # Typographic currency & date formatting helpers
+│   │   ├── math.ts                       # Exact integer splits, eligibility & running balances
+│   │   ├── qr.ts                         # UPI deep links, QR data URLs, CSV/JSON/WhatsApp export
+│   │   ├── realtime.ts                   # Debounced PostgreSQL CDC + Presence channel subscription
+│   │   ├── sanitize.ts                   # XSS escaping, OWASP CWE-1236 CSV neutralization, VPA validator
+│   │   ├── settlement.ts                 # Optimal bitmask DP (n<=14) & greedy debt simplification
+│   │   ├── storage.ts                    # Private-mode-safe localStorage helpers
+│   │   ├── supabase.ts                   # Safe Supabase client initialization
+│   │   └── *.test.ts                     # 10 Vitest unit & fuzz test suites (78 lib tests)
+│   ├── types/index.ts                    # Strict TypeScript database & domain interfaces
+│   ├── App.tsx                           # History API SPA router & lazy code splitting
+│   ├── index.css                         # Tailwind layers, .skip-link, :focus-visible & A4 print CSS
+│   └── main.tsx                          # React 18 bootstrap wrapped in ErrorBoundary
+├── eslint.config.js                      # ESLint 9 flat config (TS + React Hooks + JSX A11y + no-alert)
+├── vitest.config.ts                      # Vitest v8 coverage configuration
+├── .prettierrc / .editorconfig           # Consistent repository formatting rules
+├── Dockerfile / nginx.conf               # Multi-stage Node 20 -> Nginx 1.27 Cloud Run container
+├── LICENSE / SECURITY.md / DEMO_SCRIPT.md
+├── .env.example                          # Safe environment variable template
+└── vercel.json                           # SPA rewrites, immutable asset cache & security headers
 ```
 
 ---
@@ -246,30 +327,39 @@ Built to pass rigorous automated and manual engineering audits:
 - **Security** (see [`SECURITY.md`](SECURITY.md)):
   - **Zero XSS surface:** zero `dangerouslySetInnerHTML`/`innerHTML`; Leaflet route tooltips and stop popups (`src/components/RouteMap.tsx`) build safe DOM nodes via `document.createElement` + `textContent`.
   - **CSV Formula Injection protection (OWASP CWE-1236):** `sanitizeCsvCell` (`src/lib/sanitize.ts`) neutralizes leading `=`, `+`, `-`, `@`, `\t`, `\r` before RFC-4180 quoting.
-  - **Strict UPI & input validation:** `buildUpiUri` validates VPA format (`name@bank`), clamps non-negative integer minor units, and strips control characters.
-  - **HTTP security headers** (`vercel.json` & `nginx.conf`): strict `Content-Security-Policy`, `X-Frame-Options: DENY`, `HSTS`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, and `Permissions-Policy`.
-  - **Database safety:** PostgreSQL `CHECK` constraints, atomic RPC validation (`SUM(share_cents) = amount_cents`), optimistic `version` locking (`SELECT ... FOR UPDATE`), and pinned `SET search_path = public` on all PL/pgSQL functions.
+  - **Strict UPI & input validation:** `buildUpiUri` validates VPA format (`name@bank`), clamps non-negative integer minor units, and strips ASCII control characters cleanly (without unsafe regex literals).
+  - **HTTP security headers** (`vercel.json` & `nginx.conf`): strict `Content-Security-Policy`, `X-Frame-Options: DENY`, `HSTS` (`includeSubDomains; preload`), `X-Content-Type-Options: nosniff`, `Referrer-Policy`, and `Permissions-Policy`.
+  - **Database safety:** PostgreSQL `CHECK` constraints, atomic RPC validation (`SUM(share_cents) = amount_cents`), optimistic `version` locking (`SELECT ... FOR UPDATE`), and **7/7** `public` functions pinned with explicit `SET search_path`.
   - **0 production dependency vulnerabilities** (`npm audit --omit=dev`).
 - **Efficiency & Performance:**
-  - **Route & tab code splitting** (`React.lazy` + `Suspense`): landing page loads only **`51 kB` gzipped** app JS; `TripWorkspace`, `JoinPage`, `AnalysisTab` (Recharts), `ExpensesTab`, `BalancesTab`, `GroupTab`, and `ExpenseDrawer` load on demand.
+  - **Route & tab code splitting** (`React.lazy` + `Suspense`): landing page loads only **`44.7 kB` gzipped** (`129.9 kB` raw) initial app JS; `TripWorkspace`, `JoinPage`, `AnalysisTab` (Recharts), `ExpensesTab`, `BalancesTab`, `GroupTab`, and `ExpenseDrawer` load on demand.
   - Immutable `Cache-Control: max-age=31536000` on hashed `/assets/*` bundles.
-  - `React.memo` on `DebtFlowGraph`, `useDeferredValue` concurrent search filtering in `ExpensesTab`, O(1) `Map` lookups across renders, and explicit timer/listener cleanup.
-- **Accessibility (WCAG 2.1 AA):**
+  - `React.memo` on `DebtFlowGraph`, `useDeferredValue` concurrent search filtering in `ExpensesTab`, O(1) `Map` lookups across renders, debounced Realtime refreshes (180 ms), and explicit timer/listener cleanup.
+- **Accessibility (WCAG 2.1 AA — `0` `eslint-plugin-jsx-a11y` errors or warnings):**
   - Skip-to-main-content link (`.skip-link`) targeting `<main id="main-content">`.
-  - Accessible `<Modal>` & `<Drawer>` with `role="dialog"`, `aria-modal="true"`, unique `aria-labelledby`/`aria-describedby`, **Tab focus trap**, `Escape` close, scroll lock, and **focus restoration**.
-  - WAI-ARIA `role="tablist"` / `role="tab"` / `role="tabpanel"` with **`ArrowLeft`/`ArrowRight`/`Home`/`End`** keyboard navigation.
-  - Semantic `<button>` KPI cards, `role="progressbar"` budget gauge, `aria-live` notification regions (`role="alert"` / `role="status"`), accessible SVG diagrams (`role="img"` + `<title>`).
+  - Accessible `<Modal>`, `<Drawer>`, and `<ConfirmDialog>` (replacing all native `window.confirm()` popups) with `role="dialog"`, `aria-modal="true"`, unique `aria-labelledby`/`aria-describedby`, **Tab focus trap**, `Escape` close, scroll lock, and **focus restoration**.
+  - **100% form-label association:** every input/select/textarea pairs with explicit `<label htmlFor>` / `id`, and button groups use `role="group"` + `aria-labelledby`.
+  - Zero `autoFocus` traps; keyboard-operable stop cards (`Enter`/`Space`), WAI-ARIA `role="tablist"` / `role="tab"` / `role="tabpanel"` with **`ArrowLeft`/`ArrowRight`/`Home`/`End`** navigation.
+  - Semantic `<button>` KPI cards, `role="progressbar"` budget gauge, `aria-live` notification & rounding-proof regions, accessible SVG diagrams (`role="img"` + `<title>`).
   - High-contrast warm neutrals (`stonewarm: #5E5852`, **6.7:1** on alabaster, **7.0:1** on white), global `:focus-visible` indicator, and `@media (prefers-reduced-motion: reduce)`.
 - **Code Quality & CI:**
+  - **ESLint 9 flat config** (`typescript-eslint` + `eslint-plugin-react-hooks` + `eslint-plugin-jsx-a11y` + `no-alert` + `no-console`): **`0` errors, `0` warnings** (`--max-warnings=0`).
   - Strict TypeScript (`strict`, `noUnusedLocals`, `noUnusedParameters`, zero `any`, zero `console.log`, zero `eslint-disable`).
+  - Modular domain-separated architecture (`src/lib/api/*`, `src/components/modals/*`, `src/data/cityCatalog.ts`, `src/hooks/useConfirm.ts`), Prettier + EditorConfig, MIT `LICENSE`.
   - Top-level React [`ErrorBoundary`](src/components/ErrorBoundary.tsx) with accessible recovery UI.
-  - Automated GitHub Actions CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) verifying `typecheck`, `test`, `build`, and `npm audit` on every push and PR.
-- **Testing (5 suites · 34 tests passing, incl. 150-case fuzz test):**
+  - Automated GitHub Actions CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) verifying `lint`, `typecheck`, `test:coverage`, `build`, and `npm audit` on every push and PR.
+- **Testing (11 suites · 87 tests passing · `94.2%` overall `src/lib/**` line coverage · `100%` `src/lib/api/` function coverage):**
+  - `src/components/components.test.tsx` — React SSR (`renderToStaticMarkup`) & WCAG ARIA contract tests (`role="dialog"`, `aria-modal`, `aria-live`, `role="progressbar"`, `role="img"` + `<title>`) across `RoundingProofBar`, `ConfirmDialog`, `ParticipationRibbon`, `DebtFlowGraph`, `KpiSummaryStrip`, `ErrorBoundary`, `Badge`, and `EmptyState`.
   - `src/lib/math.test.ts` — splits, rounding, eligibility, circular debts, optimal bitmask DP vs. greedy, 150-case random fuzz invariance, Rajasthan scenario.
+  - `src/lib/analytics.test.ts` — end-to-end `computeTripAnalytics` (late joiner, early leaver, fixed vs. on-trip, admin override count, stop-wise breakdown, budget %, partial settlements) & `format.ts` helpers.
+  - `src/lib/expenseSplitLogic.test.ts` — multi-currency FX conversion (incl. zero-decimal JPY) & all 4 split calculation modes (`equal`, `exact`, `percentage`, `shares`), wired directly into `ExpenseDrawer.tsx`.
+  - `src/lib/api.test.ts` — 21 mocked Supabase layer tests covering `listFeaturedTrips`, `loadTripBundle`, `createTrip`, `insertStop` fractional mid-route positioning & leg sync, CRUD/RPC contracts, `ConflictError` version locking, Realtime CDC debouncing, and Presence deduplication.
+  - `src/lib/apiErrors.test.ts` — `ConflictError` & PostgreSQL error prefix stripping.
+  - `src/lib/storage.test.ts` — `localStorage` identity persistence, recent trips LRU cap, corrupt JSON & private-mode error safety.
   - `src/lib/sanitize.test.ts` — HTML/XSS escaping, CWE-1236 CSV formula neutralization, UPI VPA validation, join codes, malformed URL segment safety.
   - `src/lib/qr.test.ts` — UPI deep links, offline QR PNG generation, RFC-4180 CSV export, WhatsApp summaries.
   - `src/lib/cities.test.ts` — curated city guides, Haversine accuracy, all 7 travel modes, mocked Nominatim offline/HTTP-500 fallback.
-  - `src/lib/constants.test.ts` — category/mode/currency integrity, FX rates, non-ambiguous join codes, `ConflictError` contract.
+  - `src/lib/constants.test.ts` — category/mode/currency integrity, FX rates, non-ambiguous join codes.
 
 ### Container / Google Cloud Run Deployment (Optional)
 A multi-stage [`Dockerfile`](Dockerfile) + [`nginx.conf`](nginx.conf) (listening on `$PORT`, default `8080`, with SPA rewrites, gzip, healthcheck, and security headers) is included if you prefer deploying on Google Cloud Run alongside Vercel:
@@ -282,11 +372,12 @@ gcloud run deploy tripsplit --source . --region asia-south1 --allow-unauthentica
 
 ## 10. Deployment Verification
 
-Run strict typecheck, all test suites, and production build locally anytime:
+Run strict lint, typecheck, coverage tests, and production build locally anytime:
 ```bash
-npm run typecheck  # Strict tsc --noEmit (0 errors)
-npm test           # 5 suites · 34 tests passed (incl. 150-case random fuzz check)
-npm run build      # Chunked, code-split Vite production bundle
+npm run lint           # ESLint 9 + TS + React Hooks + JSX A11y (0 errors, 0 warnings)
+npm run typecheck      # Strict tsc --noEmit (0 errors)
+npm run test:coverage  # 11 suites · 87 tests passed · 94.2% v8 line coverage
+npm run build          # Chunked, code-split Vite production bundle (44.7 kB initial gzip)
 ```
 
 Built with care for **PromptWars x CodersOfIITP (GDG IIT Patna)** — December 2026.

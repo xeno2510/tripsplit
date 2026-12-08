@@ -1,4 +1,4 @@
-name: CI — Typecheck, Test & Build
+name: CI — Lint, Typecheck, Test & Build
 
 on:
   push:
@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   verify:
-    name: Typecheck, Unit Tests & Production Build
+    name: Lint, Typecheck, Tests & Production Build
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -26,11 +26,14 @@ jobs:
       - name: Install dependencies
         run: npm install --no-audit --no-fund
 
+      - name: Run ESLint (TypeScript + React Hooks + JSX A11y)
+        run: npm run lint
+
       - name: Run strict TypeScript check
         run: npm run typecheck
 
-      - name: Run deterministic Vitest test suites
-        run: npm test
+      - name: Run deterministic Vitest suites with coverage
+        run: npm run test:coverage
 
       - name: Build production bundle
         run: npm run build

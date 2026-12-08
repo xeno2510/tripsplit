@@ -1,30 +1,19 @@
 import React, { useMemo, useState } from 'react';
 import {
-  Activity,
-  CheckSquare,
-  Copy,
   Crown,
-  Lock,
-  Plus,
   QrCode,
-  RotateCcw,
-  Settings,
-  Square,
   Trash2,
-  Unlock,
   UserCheck,
   UserMinus,
   UserPlus,
 } from 'lucide-react';
 import type {
   ActivityLog,
-  ChecklistCategory,
   ChecklistItem,
   Member,
   MemberRole,
   Trip,
 } from '../types';
-import { CHECKLIST_CATEGORIES, CURRENCIES } from '../lib/constants';
 import {
   formatDateTime,
   getTripDayNumber,
@@ -33,16 +22,18 @@ import {
   parseMoneyToMinor,
 } from '../lib/math';
 import {
-  addChecklistItem,
-  deleteChecklistItem,
   joinOrAddMember,
   removeMember,
   resetDemoTrip,
-  toggleChecklistItem,
   updateMember,
   updateTripSettings,
 } from '../lib/api';
-import { Avatar, Badge, Button, Modal, cn } from './ui';
+import { Avatar, Badge, Button, ConfirmDialog, cn } from './ui';
+import { useConfirm } from '../hooks/useConfirm';
+import { GroupActivityCard } from './group/GroupActivityCard';
+import { ChecklistCard } from './group/ChecklistCard';
+import { MemberModals } from './group/MemberModals';
+import { TripSettingsCard } from './group/TripSettingsCard';
 
 interface GroupTabProps {
   trip: Trip;
@@ -102,11 +93,6 @@ export const GroupTab: React.FC<GroupTabProps> = ({
   const [editUpi, setEditUpi] = useState('');
   const [editJoinAt, setEditJoinAt] = useState('');
   const [editNote, setEditNote] = useState('');
-
-  // Checklist input
-  const [checkTitle, setCheckTitle] = useState('');
-  const [checkCat, setCheckCat] = useState<ChecklistCategory>('packing');
-  const [checkAssignee, setCheckAssignee] = useState('');
 
   // Trip Settings form (Admin)
   const [setName, setSetName] = useState(trip.name);
@@ -223,13 +209,21 @@ export const GroupTab: React.FC<GroupTabProps> = ({
     }
   };
 
+  const { confirm, confirmDialogProps } = useConfirm();
+
   const handleRemoveMember = async (m: Member) => {
     const adminCount = members.filter((x) => x.role === 'admin').length;
     if (m.role === 'admin' && adminCount <= 1) {
       onToast('error', 'Cannot remove the last Trip Admin.');
       return;
     }
-    if (!window.confirm(`Remove ${m.name} from this trip?`)) return;
+    const ok = await confirm({
+      title: `Remove ${m.name}`,
+      message: `Remove ${m.name} from this trip? Members with expense history should be marked as Left instead.`,
+      confirmLabel: 'Remove member',
+      tone: 'danger',
+    });
+    if (!ok) return;
     try {
       await removeMember(trip.id, m.id, m.name, actorName);
       onToast('info', `Removed ${m.name}.`);
@@ -262,23 +256,6 @@ export const GroupTab: React.FC<GroupTabProps> = ({
       await onRefresh();
     } catch (err) {
       onToast('error', err instanceof Error ? err.message : 'Failed to update profile.');
-    }
-  };
-
-  const handleAddChecklist = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!checkTitle.trim()) return;
-    try {
-      await addChecklistItem({
-        tripId: trip.id,
-        title: checkTitle,
-        category: checkCat,
-        assignedMemberId: checkAssignee || null,
-      });
-      setCheckTitle('');
-      await onRefresh();
-    } catch (err) {
-      onToast('error', err instanceof Error ? err.message : 'Failed to add checklist item.');
     }
   };
 
@@ -327,9 +304,13 @@ export const GroupTab: React.FC<GroupTabProps> = ({
 
   const handleResetDemo = async () => {
     if (trip.demo_slug !== 'rajasthan-demo' && trip.demo_slug !== 'goa-demo') return;
-    if (!window.confirm('Reset this demo trip back to its original seeded route, members, and expenses?')) {
-      return;
-    }
+    const ok = await confirm({
+      title: 'Reset demo trip',
+      message: 'Reset this demo trip back to its original seeded route, members, and expenses? Current edits will be replaced.',
+      confirmLabel: 'Reset demo',
+      tone: 'danger',
+    });
+    if (!ok) return;
     setResettingDemo(true);
     try {
       const newId = await resetDemoTrip(trip.demo_slug);
@@ -512,489 +493,81 @@ export const GroupTab: React.FC<GroupTabProps> = ({
           </div>
         </div>
 
-        {/* Collaborative Packing & Prep Checklist (Extra Feature!) */}
-        <div className="rounded-2xl border border-sandstone bg-white p-5 shadow-card space-y-4">
-          <div>
-            <h3 className="font-display text-lg font-semibold text-ink">
-              Shared Packing & Prep Checklist
-            </h3>
-            <p className="text-xs text-stonewarm">
-              Real-time synced checklist for bookings, IDs, tickets & gear.
-            </p>
-          </div>
+        <ChecklistCard
+          tripId={trip.id}
+          checklist={checklist}
+          members={members}
+          memberMap={memberMap}
+          onRefresh={onRefresh}
+          onToast={onToast}
+        />
 
-          <form onSubmit={(e) => void handleAddChecklist(e)} className="flex flex-wrap gap-2">
-            <input
-              type="text"
-              value={checkTitle}
-              onChange={(e) => setCheckTitle(e.target.value)}
-              placeholder="Add item (e.g., Carry driving license, book boat)..."
-              className="flex-1 min-w-[180px] rounded-xl border border-sandstone bg-alabaster px-3 py-2 text-xs text-ink focus:border-terra-500 focus:bg-white focus:outline-none"
-            />
-            <select
-              value={checkCat}
-              onChange={(e) => setCheckCat(e.target.value as ChecklistCategory)}
-              className="rounded-xl border border-sandstone bg-alabaster px-2.5 py-2 text-xs text-ink"
-            >
-              {CHECKLIST_CATEGORIES.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.label}
-                </option>
-              ))}
-            </select>
-            <select
-              value={checkAssignee}
-              onChange={(e) => setCheckAssignee(e.target.value)}
-              className="rounded-xl border border-sandstone bg-alabaster px-2.5 py-2 text-xs text-ink"
-            >
-              <option value="">Anyone</option>
-              {members.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.name.split(' ')[0]}
-                </option>
-              ))}
-            </select>
-            <Button type="submit" size="sm">
-              <Plus className="w-3.5 h-3.5" />
-              Add
-            </Button>
-          </form>
-
-          <div className="space-y-1.5">
-            {checklist.length === 0 ? (
-              <p className="text-xs text-stonewarm py-4 text-center">
-                No checklist items yet — add bookings or packing reminders above.
-              </p>
-            ) : (
-              checklist.map((item) => {
-                const assignee = item.assigned_member_id
-                  ? memberMap.get(item.assigned_member_id)
-                  : null;
-                return (
-                  <div
-                    key={item.id}
-                    className="flex items-center justify-between gap-2 rounded-xl border border-sandstone/70 bg-alabaster/50 px-3 py-2 text-xs"
-                  >
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        await toggleChecklistItem(item.id, !item.is_done);
-                        await onRefresh();
-                      }}
-                      className="flex items-center gap-2.5 flex-1 min-w-0 text-left"
-                    >
-                      {item.is_done ? (
-                        <CheckSquare className="w-4 h-4 text-tealdeep-600 shrink-0" />
-                      ) : (
-                        <Square className="w-4 h-4 text-sanddark shrink-0" />
-                      )}
-                      <span
-                        className={cn(
-                          'truncate font-medium',
-                          item.is_done ? 'line-through text-stonewarm' : 'text-ink'
-                        )}
-                      >
-                        {item.title}
-                      </span>
-                      <Badge tone="neutral" className="text-[9px] shrink-0">
-                        {item.category}
-                      </Badge>
-                    </button>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      {assignee && (
-                        <Avatar name={assignee.name} color={assignee.avatar_color} size="xs" />
-                      )}
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          await deleteChecklistItem(item.id);
-                          await onRefresh();
-                        }}
-                        className="p-1 rounded text-stonewarm hover:text-rose-600"
-                        aria-label="Delete item"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                );
-              })
-            )}
-          </div>
-        </div>
-
-        {/* Trip Settings (Admin Only) */}
-        <div className="rounded-2xl border border-sandstone bg-white p-5 shadow-card space-y-4">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Settings className="w-4 h-4 text-terra-600" />
-              <h3 className="font-display text-lg font-semibold text-ink">Trip Settings</h3>
-            </div>
-            {!isAdmin && <Badge tone="neutral">Admin only · switch role to edit</Badge>}
-          </div>
-
-          <form onSubmit={(e) => void handleSaveSettings(e)} className="space-y-3">
-            <div>
-              <label className="block text-xs font-semibold text-ink mb-1">Trip Name</label>
-              <input
-                type="text"
-                disabled={!isAdmin}
-                value={setName}
-                onChange={(e) => setSetName(e.target.value)}
-                className="w-full rounded-xl border border-sandstone bg-alabaster px-3 py-2 text-sm text-ink disabled:opacity-60"
-              />
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-semibold text-ink mb-1">Start Date</label>
-                <input
-                  type="date"
-                  disabled={!isAdmin}
-                  value={setStart}
-                  onChange={(e) => setSetStart(e.target.value)}
-                  className="w-full rounded-xl border border-sandstone bg-alabaster px-3 py-2 text-xs font-mono text-ink disabled:opacity-60"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-ink mb-1">End Date</label>
-                <input
-                  type="date"
-                  disabled={!isAdmin}
-                  value={setEnd}
-                  onChange={(e) => setSetEnd(e.target.value)}
-                  className="w-full rounded-xl border border-sandstone bg-alabaster px-3 py-2 text-xs font-mono text-ink disabled:opacity-60"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-semibold text-ink mb-1">Base Currency</label>
-                <select
-                  disabled={!isAdmin}
-                  value={setCurrency}
-                  onChange={(e) => setSetCurrency(e.target.value)}
-                  className="w-full rounded-xl border border-sandstone bg-alabaster px-3 py-2 text-xs text-ink disabled:opacity-60"
-                >
-                  {CURRENCIES.map((c) => (
-                    <option key={c.code} value={c.code}>
-                      {c.code} ({c.symbol}) — {c.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-ink mb-1">
-                  Target Group Budget ({setCurrency})
-                </label>
-                <input
-                  type="text"
-                  inputMode="decimal"
-                  disabled={!isAdmin}
-                  value={setBudget}
-                  onChange={(e) => setSetBudget(e.target.value)}
-                  placeholder="Optional"
-                  className="w-full rounded-xl border border-sandstone bg-alabaster px-3 py-2 text-xs font-mono text-ink disabled:opacity-60"
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-ink mb-1">Trip Description</label>
-              <textarea
-                rows={2}
-                disabled={!isAdmin}
-                value={setDesc}
-                onChange={(e) => setSetDesc(e.target.value)}
-                className="w-full rounded-xl border border-sandstone bg-alabaster px-3 py-2 text-xs text-ink disabled:opacity-60 resize-none"
-              />
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-sandstone">
-              <div className="flex flex-wrap items-center gap-2">
-                {isAdmin &&
-                  (isClosed ? (
-                    <Button type="button" size="sm" variant="secondary" onClick={() => void handleReopen()}>
-                      <Unlock className="w-3.5 h-3.5" />
-                      Reopen Trip
-                    </Button>
-                  ) : (
-                    <Button type="button" size="sm" variant="secondary" onClick={onOpenCloseModal}>
-                      <Lock className="w-3.5 h-3.5 text-terra-600" />
-                      Close & Settle Trip
-                    </Button>
-                  ))}
-                {(trip.demo_slug === 'rajasthan-demo' || trip.demo_slug === 'goa-demo') && (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    disabled={resettingDemo}
-                    onClick={() => void handleResetDemo()}
-                  >
-                    <RotateCcw className="w-3.5 h-3.5" />
-                    {resettingDemo ? 'Resetting…' : 'Reset Demo Data'}
-                  </Button>
-                )}
-              </div>
-              {isAdmin && (
-                <Button type="submit" size="sm" disabled={savingSettings}>
-                  {savingSettings ? 'Saving…' : 'Save Settings'}
-                </Button>
-              )}
-            </div>
-          </form>
-        </div>
+        <TripSettingsCard
+          trip={trip}
+          isAdmin={isAdmin}
+          isClosed={isClosed}
+          setName={setName}
+          setStart={setStart}
+          setEnd={setEnd}
+          setCurrency={setCurrency}
+          setBudget={setBudget}
+          setDesc={setDesc}
+          savingSettings={savingSettings}
+          resettingDemo={resettingDemo}
+          onNameChange={setSetName}
+          onStartChange={setSetStart}
+          onEndChange={setSetEnd}
+          onCurrencyChange={setSetCurrency}
+          onBudgetChange={setSetBudget}
+          onDescChange={setSetDesc}
+          onSaveSettings={handleSaveSettings}
+          onReopen={handleReopen}
+          onOpenCloseModal={onOpenCloseModal}
+          onResetDemo={handleResetDemo}
+        />
       </div>
 
-      {/* Right Column: Share Invite Card + Live Activity Audit Log */}
-      <div className="lg:col-span-5 space-y-6 lg:sticky lg:top-24">
-        {/* Invite Card */}
-        <div className="rounded-2xl border border-terra-200 bg-gradient-to-br from-terra-50 via-white to-linen p-5 shadow-card space-y-3">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-terra-700">
-              Invite Code
-            </span>
-            <Badge tone="teal">Join anytime</Badge>
-          </div>
-          <div className="flex items-center justify-between gap-2 rounded-xl border border-sandstone bg-white px-4 py-3">
-            <span className="font-mono text-2xl font-bold tracking-widest text-ink">
-              {trip.join_code}
-            </span>
-            <Button
-              size="xs"
-              variant="secondary"
-              onClick={async () => {
-                await navigator.clipboard.writeText(trip.join_code);
-                onToast('success', `Copied join code ${trip.join_code}`);
-              }}
-            >
-              <Copy className="w-3 h-3" />
-              Copy
-            </Button>
-          </div>
-          <p className="text-xs text-slatewarm leading-relaxed">
-            Anyone joining via this link gets their exact join date & time logged so earlier expenses won’t charge them automatically.
-          </p>
-          <div className="flex gap-2">
-            <Button
-              size="sm"
-              variant="secondary"
-              className="flex-1"
-              onClick={async () => {
-                await navigator.clipboard.writeText(shareLink);
-                onToast('success', 'Shareable invite link copied!');
-              }}
-            >
-              <Copy className="w-3.5 h-3.5" />
-              Copy Link
-            </Button>
-            <Button size="sm" className="flex-1" onClick={onOpenInvite}>
-              <QrCode className="w-3.5 h-3.5" />
-              Show QR Code
-            </Button>
-          </div>
-        </div>
+      <GroupActivityCard
+        trip={trip}
+        shareLink={shareLink}
+        activity={activity}
+        onOpenInvite={onOpenInvite}
+        onToast={onToast}
+      />
 
-        {/* Live Activity Feed */}
-        <div className="rounded-2xl border border-sandstone bg-white p-5 shadow-card space-y-3">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <Activity className="w-4 h-4 text-tealdeep-600" />
-              <h3 className="text-sm font-semibold text-ink">Live Activity Audit Log</h3>
-            </div>
-            <span className="text-[11px] text-stonewarm">{activity.length} events</span>
-          </div>
-
-          <div className="max-h-[420px] overflow-y-auto pr-1 space-y-2.5">
-            {activity.length === 0 ? (
-              <p className="text-xs text-stonewarm text-center py-6">No activity recorded yet.</p>
-            ) : (
-              activity.map((ev) => (
-                <div
-                  key={ev.id}
-                  className="flex items-start gap-2.5 text-xs border-l-2 border-sandstone pl-3 py-0.5"
-                >
-                  <div className="flex-1 min-w-0">
-                    <p className="text-slatewarm leading-snug">
-                      <strong className="font-semibold text-ink">{ev.actor_name}</strong>{' '}
-                      {ev.summary}
-                    </p>
-                    <span className="text-[10px] text-stonewarm">
-                      {formatDateTime(ev.created_at)}
-                    </span>
-                  </div>
-                </div>
-              ))
-            )}
-          </div>
-        </div>
-      </div>
-
-      {/* Add Member Modal */}
-      <Modal
-        open={addOpen}
-        onClose={() => setAddOpen(false)}
-        title="Add Member to Trip"
-        subtitle="Set exact join date & time to test mid-trip / late-joiner fairness"
-        maxWidth="sm"
-      >
-        <form onSubmit={(e) => void handleAddMember(e)} className="space-y-3.5">
-          <div>
-            <label className="block text-xs font-semibold text-ink mb-1">Full Name *</label>
-            <input
-              type="text"
-              required
-              autoFocus
-              value={newName}
-              onChange={(e) => setNewName(e.target.value)}
-              placeholder="e.g., Arjun Patel"
-              className="w-full rounded-xl border border-sandstone bg-alabaster px-3 py-2 text-sm text-ink"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold text-ink mb-1">Join Date & Time *</label>
-            <input
-              type="datetime-local"
-              required
-              value={newJoinAt}
-              onChange={(e) => setNewJoinAt(e.target.value)}
-              className="w-full rounded-xl border border-sandstone bg-alabaster px-3 py-2 text-xs font-mono text-ink"
-            />
-            <p className="mt-1 text-[11px] text-stonewarm">
-              Expenses dated before this time will automatically exclude this person.
-            </p>
-          </div>
-
-          {isAdmin && (
-            <div>
-              <label className="block text-xs font-semibold text-ink mb-1">Role</label>
-              <select
-                value={newRole}
-                onChange={(e) => setNewRole(e.target.value as MemberRole)}
-                className="w-full rounded-xl border border-sandstone bg-alabaster px-3 py-2 text-xs text-ink"
-              >
-                <option value="member">Member (add stops, modes & expenses)</option>
-                <option value="admin">Trip Admin (manage members, overrides & close trip)</option>
-              </select>
-            </div>
-          )}
-
-          <div>
-            <label className="block text-xs font-semibold text-ink mb-1">UPI ID (optional, for instant QR)</label>
-            <input
-              type="text"
-              value={newUpi}
-              onChange={(e) => setNewUpi(e.target.value)}
-              placeholder="e.g., arjun@okaxis"
-              className="w-full rounded-xl border border-sandstone bg-alabaster px-3 py-2 text-xs font-mono text-ink"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold text-ink mb-1">Note (optional)</label>
-            <input
-              type="text"
-              value={newNote}
-              onChange={(e) => setNewNote(e.target.value)}
-              placeholder="e.g., Joining from Udaipur stop"
-              className="w-full rounded-xl border border-sandstone bg-alabaster px-3 py-2 text-xs text-ink"
-            />
-          </div>
-
-          <div className="flex justify-end gap-2 pt-2 border-t border-sandstone">
-            <Button type="button" variant="secondary" onClick={() => setAddOpen(false)}>
-              Cancel
-            </Button>
-            <Button type="submit" disabled={adding}>
-              {adding ? 'Adding…' : 'Add Member'}
-            </Button>
-          </div>
-        </form>
-      </Modal>
-
-      {/* Mark Left / Inactive Modal */}
-      <Modal
-        open={Boolean(leavingMember)}
-        onClose={() => setLeavingMember(null)}
-        title={`Mark ${leavingMember?.name ?? ''} as Left`}
-        subtitle="Protects them from being charged for subsequent expenses"
-        maxWidth="sm"
-      >
-        <form onSubmit={(e) => void handleConfirmLeave(e)} className="space-y-4">
-          <div className="rounded-xl border border-rose-200 bg-rose-50/70 p-3 text-xs text-rose-900">
-            Historical expenses before this date/time stay unchanged. All future expenses after this point will exclude{' '}
-            <strong>{leavingMember?.name}</strong> by default (Admin can still override if needed).
-          </div>
-          <div>
-            <label className="block text-xs font-semibold text-ink mb-1">Departure Date & Time *</label>
-            <input
-              type="datetime-local"
-              required
-              value={leaveAt}
-              onChange={(e) => setLeaveAt(e.target.value)}
-              className="w-full rounded-xl border border-sandstone bg-alabaster px-3 py-2 text-xs font-mono text-ink"
-            />
-          </div>
-          <div className="flex justify-end gap-2 pt-2 border-t border-sandstone">
-            <Button type="button" variant="secondary" onClick={() => setLeavingMember(null)}>
-              Cancel
-            </Button>
-            <Button type="submit" variant="danger" disabled={savingLeave}>
-              {savingLeave ? 'Updating…' : 'Mark Left / Inactive'}
-            </Button>
-          </div>
-        </form>
-      </Modal>
-
-      {/* Edit Member Profile Modal */}
-      <Modal
-        open={Boolean(editingMember)}
-        onClose={() => setEditingMember(null)}
-        title={`Edit ${editingMember?.name ?? ''}`}
-        maxWidth="sm"
-      >
-        <form onSubmit={(e) => void handleSaveMemberEdit(e)} className="space-y-3.5">
-          <div>
-            <label className="block text-xs font-semibold text-ink mb-1">UPI ID (for INR settlements)</label>
-            <input
-              type="text"
-              value={editUpi}
-              onChange={(e) => setEditUpi(e.target.value)}
-              placeholder="name@okaxis"
-              className="w-full rounded-xl border border-sandstone bg-alabaster px-3 py-2 text-xs font-mono text-ink"
-            />
-          </div>
-          {isAdmin && (
-            <div>
-              <label className="block text-xs font-semibold text-ink mb-1">Recorded Join Date & Time</label>
-              <input
-                type="datetime-local"
-                value={editJoinAt}
-                onChange={(e) => setEditJoinAt(e.target.value)}
-                className="w-full rounded-xl border border-sandstone bg-alabaster px-3 py-2 text-xs font-mono text-ink"
-              />
-            </div>
-          )}
-          <div>
-            <label className="block text-xs font-semibold text-ink mb-1">Note</label>
-            <input
-              type="text"
-              value={editNote}
-              onChange={(e) => setEditNote(e.target.value)}
-              className="w-full rounded-xl border border-sandstone bg-alabaster px-3 py-2 text-xs text-ink"
-            />
-          </div>
-          <div className="flex justify-end gap-2 pt-2 border-t border-sandstone">
-            <Button type="button" variant="secondary" onClick={() => setEditingMember(null)}>
-              Cancel
-            </Button>
-            <Button type="submit">Save Changes</Button>
-          </div>
-        </form>
-      </Modal>
+      <MemberModals
+        isAdmin={isAdmin}
+        addOpen={addOpen}
+        adding={adding}
+        newName={newName}
+        newJoinAt={newJoinAt}
+        newRole={newRole}
+        newUpi={newUpi}
+        newNote={newNote}
+        onCloseAdd={() => setAddOpen(false)}
+        onNewNameChange={setNewName}
+        onNewJoinAtChange={setNewJoinAt}
+        onNewRoleChange={setNewRole}
+        onNewUpiChange={setNewUpi}
+        onNewNoteChange={setNewNote}
+        onSubmitAdd={handleAddMember}
+        leavingMember={leavingMember}
+        leaveAt={leaveAt}
+        savingLeave={savingLeave}
+        onCloseLeave={() => setLeavingMember(null)}
+        onLeaveAtChange={setLeaveAt}
+        onSubmitLeave={handleConfirmLeave}
+        editingMember={editingMember}
+        editUpi={editUpi}
+        editJoinAt={editJoinAt}
+        editNote={editNote}
+        onCloseEdit={() => setEditingMember(null)}
+        onEditUpiChange={setEditUpi}
+        onEditJoinAtChange={setEditJoinAt}
+        onEditNoteChange={setEditNote}
+        onSubmitEdit={handleSaveMemberEdit}
+      />
+      <ConfirmDialog {...confirmDialogProps} />
     </div>
   );
 };

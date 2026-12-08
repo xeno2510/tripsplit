@@ -2,19 +2,12 @@ import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useStat
 import {
   ArrowLeft,
   BarChart3,
-  ChevronDown,
   Compass,
-  Crown,
-  FlaskConical,
   Lock,
   Plus,
   Receipt,
-  RefreshCw,
   Scale,
-  Share2,
   Users,
-  Wifi,
-  WifiOff,
 } from 'lucide-react';
 import type {
   Expense,
@@ -33,13 +26,12 @@ import {
 } from '../lib/api';
 import {
   computeTripAnalytics,
-  formatMoney,
-  formatShortDate,
 } from '../lib/math';
-import { formatDurationMinutes } from '../lib/cities';
 import { RouteTab } from './RouteTab';
 import { CloseTripModal, InviteModal, UpiPayModal } from './Modals';
-import { Avatar, Badge, BrandMark, Button, cn } from './ui';
+import { BrandMark, Button, cn } from './ui';
+import { WorkspaceHeader } from './workspace/WorkspaceHeader';
+import { KpiSummaryStrip } from './workspace/KpiSummaryStrip';
 
 // Tab-level code splitting: keeps heavy charting (Recharts) & secondary tabs out of initial load
 const ExpensesTab = lazy(() =>
@@ -325,181 +317,25 @@ export const TripWorkspace: React.FC<TripWorkspaceProps> = ({
 
   return (
     <div className="min-h-screen flex flex-col bg-alabaster pb-24 sm:pb-10">
-      {/* Sticky Top Header */}
-      <header className="no-print sticky top-0 z-30 border-b border-sandstone bg-white/95 backdrop-blur-md">
-        <div className="mx-auto max-w-6xl px-3 sm:px-6 h-16 flex items-center justify-between gap-2 sm:gap-4">
-          {/* Left: Back + Brand + Trip Title */}
-          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
-            <button
-              type="button"
-              onClick={onGoHome}
-              className="p-1.5 rounded-xl text-stonewarm hover:bg-linen hover:text-ink transition-colors shrink-0"
-              title="Back to all trips"
-              aria-label="Back to home"
-            >
-              <ArrowLeft className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={onGoHome}
-              className="hidden sm:inline-flex shrink-0"
-              aria-label="TripSplit Home"
-            >
-              <BrandMark size={30} />
-            </button>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <h1 className="font-display text-base sm:text-lg font-semibold text-ink truncate">
-                  {trip.name}
-                </h1>
-                <Badge tone={isClosed ? 'neutral' : 'teal'} className="hidden xs:inline-flex shrink-0">
-                  {isClosed ? 'Closed' : 'Active'}
-                </Badge>
-              </div>
-              <div className="flex items-center gap-2 text-[11px] text-stonewarm truncate">
-                <span>
-                  {formatShortDate(trip.start_date)} – {formatShortDate(trip.end_date)}
-                </span>
-                <span className="hidden sm:inline">·</span>
-                <span className="hidden sm:inline font-mono">{trip.join_code}</span>
-                <span>·</span>
-                <span
-                  className={cn(
-                    'inline-flex items-center gap-1 font-medium',
-                    syncStatus === 'live'
-                      ? 'text-tealdeep-600'
-                      : syncStatus === 'offline'
-                        ? 'text-rose-600'
-                        : 'text-stonewarm'
-                  )}
-                >
-                  {syncStatus === 'offline' ? (
-                    <WifiOff className="w-2.5 h-2.5" />
-                  ) : (
-                    <Wifi className="w-2.5 h-2.5" />
-                  )}
-                  {syncStatus === 'live'
-                    ? peers.length > 1
-                      ? `Live · ${peers.length} online`
-                      : 'Live sync'
-                    : syncStatus === 'connecting'
-                      ? 'Connecting'
-                      : 'Refresh sync'}
-                </span>
-              </div>
-            </div>
-          </div>
-
-          {/* Right Controls: Presence Avatars + Invite + Member Switcher */}
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            {/* Realtime presence stack */}
-            {peers.length > 0 && (
-              <div className="hidden lg:flex items-center -space-x-1.5 mr-1" title="Currently viewing this trip">
-                {peers.slice(0, 4).map((p) => (
-                  <Avatar key={p.memberId} name={p.name} color={p.color} size="xs" ring />
-                ))}
-              </div>
-            )}
-
-            <button
-              type="button"
-              onClick={() => void fetchBundle(false)}
-              className="p-2 rounded-xl text-stonewarm hover:bg-linen hover:text-ink transition-colors hidden sm:inline-flex"
-              title="Refresh trip data"
-              aria-label="Refresh"
-            >
-              <RefreshCw className={cn('w-3.5 h-3.5', refreshing && 'animate-spin')} />
-            </button>
-
-            <button
-              type="button"
-              onClick={onOpenJudgeLab}
-              className="p-2 rounded-xl text-tealdeep-700 hover:bg-tealdeep-50 transition-colors hidden md:inline-flex"
-              title="9/9 Edge-Case Verification Checklist"
-              aria-label="Edge cases"
-            >
-              <FlaskConical className="w-4 h-4" />
-            </button>
-
-            <Button size="sm" variant="secondary" onClick={() => setInviteOpen(true)}>
-              <Share2 className="w-3.5 h-3.5 text-terra-600" />
-              <span className="hidden sm:inline">Invite</span>
-            </Button>
-
-            {/* Member Identity Switcher (enables 1-click Admin vs Member view switching!) */}
-            {currentMember && (
-              <div className="relative">
-                <button
-                  type="button"
-                  onClick={() => setMemberMenuOpen((o) => !o)}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-sandstone bg-alabaster hover:bg-linen pl-1.5 pr-2 py-1 text-xs font-medium text-ink transition-colors"
-                  title="Switch active member / role"
-                >
-                  <Avatar name={currentMember.name} color={currentMember.avatar_color} size="xs" />
-                  <span className="hidden md:inline max-w-[85px] truncate font-semibold">
-                    {currentMember.name.split(' ')[0]}
-                  </span>
-                  {isAdmin && <Crown className="w-3 h-3 text-terra-600 hidden sm:inline" />}
-                  <ChevronDown className="w-3 h-3 text-stonewarm" />
-                </button>
-
-                {memberMenuOpen && (
-                  <>
-                    <div
-                      className="fixed inset-0 z-30"
-                      onClick={() => setMemberMenuOpen(false)}
-                    />
-                    <div className="absolute right-0 top-full mt-1.5 z-40 w-60 rounded-2xl border border-sandstone bg-white p-1.5 shadow-elevated animate-slide-up">
-                      <div className="px-2.5 py-1.5 border-b border-sandstone/70 mb-1">
-                        <div className="text-[10px] font-bold uppercase tracking-wider text-stonewarm">
-                          Viewing Trip As
-                        </div>
-                        <div className="text-[11px] text-slatewarm">
-                          Switch identity to test Admin vs Member rules
-                        </div>
-                      </div>
-                      {members.map((m) => (
-                        <button
-                          key={m.id}
-                          type="button"
-                          onClick={() => handleSwitchMember(m.id)}
-                          className={cn(
-                            'w-full flex items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-xs text-left transition-colors',
-                            m.id === currentMember.id
-                              ? 'bg-terra-50 text-terra-800 font-semibold'
-                              : 'hover:bg-alabaster text-ink'
-                          )}
-                        >
-                          <div className="flex items-center gap-2 min-w-0">
-                            <Avatar name={m.name} color={m.avatar_color} size="xs" />
-                            <div className="min-w-0">
-                              <div className="truncate">{m.name}</div>
-                              <div className="text-[10px] text-stonewarm capitalize">
-                                {m.role === 'admin' ? 'Trip Admin' : 'Member'}
-                                {m.left_at ? ' · Left' : ''}
-                              </div>
-                            </div>
-                          </div>
-                          {m.id === currentMember.id && (
-                            <span className="text-terra-600 font-bold text-[11px]">✓</span>
-                          )}
-                        </button>
-                      ))}
-                    </div>
-                  </>
-                )}
-              </div>
-            )}
-
-            {!isClosed && (
-              <Button size="sm" onClick={() => openAddExpense()} className="hidden sm:inline-flex">
-                <Plus className="w-3.5 h-3.5" />
-                Expense
-              </Button>
-            )}
-          </div>
-        </div>
-      </header>
+      <WorkspaceHeader
+        trip={trip}
+        isClosed={isClosed}
+        isAdmin={isAdmin}
+        syncStatus={syncStatus}
+        peers={peers}
+        refreshing={refreshing}
+        members={members}
+        currentMember={currentMember}
+        memberMenuOpen={memberMenuOpen}
+        onGoHome={onGoHome}
+        onRefresh={() => void fetchBundle(false)}
+        onOpenJudgeLab={onOpenJudgeLab}
+        onOpenInvite={() => setInviteOpen(true)}
+        onToggleMemberMenu={() => setMemberMenuOpen((o) => !o)}
+        onCloseMemberMenu={() => setMemberMenuOpen(false)}
+        onSwitchMember={handleSwitchMember}
+        onOpenAddExpense={() => openAddExpense()}
+      />
 
       {/* Main Content Container */}
       <main
@@ -507,148 +343,23 @@ export const TripWorkspace: React.FC<TripWorkspaceProps> = ({
         tabIndex={-1}
         className="mx-auto max-w-6xl w-full px-3 sm:px-6 pt-5 space-y-5 flex-1 focus:outline-none"
       >
-        {/* KPI Summary Strip */}
-        <section
-          aria-label="Trip summary metrics"
-          className="no-print grid grid-cols-2 lg:grid-cols-4 gap-3"
-        >
-          <button
-            type="button"
-            onClick={() => setTab('expenses')}
-            className="text-left rounded-2xl border border-sandstone bg-white px-4 py-3 shadow-card hover:border-sanddark transition-colors"
-          >
-            <div className="text-[10px] font-bold uppercase tracking-wider text-stonewarm">
-              Total Trip Spend
-            </div>
-            <div className="mt-0.5 font-mono text-lg sm:text-xl font-bold tabular-nums text-ink">
-              {formatMoney(analytics.totalCents, trip.currency)}
-            </div>
-            <div className="text-[11px] text-stonewarm font-mono tabular-nums truncate">
-              {expenses.length} bill{expenses.length === 1 ? '' : 's'} · Fixed{' '}
-              {formatMoney(analytics.fixedCents, trip.currency, { compact: true })}
-            </div>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setTab('balances')}
-            className="text-left rounded-2xl border border-sandstone bg-white px-4 py-3 shadow-card hover:border-sanddark transition-colors"
-          >
-            <div className="text-[10px] font-bold uppercase tracking-wider text-stonewarm truncate">
-              {currentMember ? `${currentMember.name.split(' ')[0]}’s Net Balance` : 'Pending Transfers'}
-            </div>
-            {myBalance ? (
-              <>
-                <div
-                  className={cn(
-                    'mt-0.5 font-mono text-lg sm:text-xl font-bold tabular-nums',
-                    myBalance.remainingNetCents > 0
-                      ? 'text-tealdeep-600'
-                      : myBalance.remainingNetCents < 0
-                        ? 'text-rose-600'
-                        : 'text-ink'
-                  )}
-                >
-                  {myBalance.remainingNetCents === 0
-                    ? 'Settled ✓'
-                    : formatMoney(myBalance.remainingNetCents, trip.currency, { signed: true })}
-                </div>
-                <div className="text-[11px] text-stonewarm truncate">
-                  {myBalance.remainingNetCents > 0
-                    ? 'You are owed money'
-                    : myBalance.remainingNetCents < 0
-                      ? 'You owe the group'
-                      : 'All clear!'}
-                </div>
-              </>
-            ) : (
-              <div className="mt-0.5 font-mono text-lg font-bold text-ink">—</div>
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setTab('route')}
-            className="text-left rounded-2xl border border-sandstone bg-white px-4 py-3 shadow-card hover:border-sanddark transition-colors"
-          >
-            <div className="text-[10px] font-bold uppercase tracking-wider text-stonewarm">
-              Route Journey
-            </div>
-            <div className="mt-0.5 font-mono text-lg sm:text-xl font-bold tabular-nums text-ink">
-              {stops.length} stop{stops.length === 1 ? '' : 's'}
-            </div>
-            <div className="text-[11px] text-stonewarm truncate">
-              {analytics.totalDistanceKm > 0
-                ? `${analytics.totalDistanceKm.toLocaleString('en-IN')} km · ~${formatDurationMinutes(analytics.totalTravelMinutes)}`
-                : `${trip.origin || 'Origin'} → ${trip.destination || 'Dest'}`}
-            </div>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setTab('group')}
-            className="text-left rounded-2xl border border-sandstone bg-white px-4 py-3 shadow-card hover:border-sanddark transition-colors"
-          >
-            <div className="text-[10px] font-bold uppercase tracking-wider text-stonewarm">
-              Group Roster
-            </div>
-            <div className="mt-0.5 font-mono text-lg sm:text-xl font-bold tabular-nums text-ink">
-              {members.length} traveler{members.length === 1 ? '' : 's'}
-            </div>
-            <div className="text-[11px] text-stonewarm truncate">
-              {analytics.lateJoiners.length > 0
-                ? `${analytics.lateJoiners.length} late joiner`
-                : analytics.earlyLeavers.length > 0
-                  ? `${analytics.earlyLeavers.length} left early`
-                  : `${analytics.remainingSettlementPlan.length} pending transfer${analytics.remainingSettlementPlan.length === 1 ? '' : 's'}`}
-            </div>
-          </button>
-        </section>
-
-        {/* Sleek Group Budget Gauge (shown when trip has budget_cents) */}
-        {trip.budget_cents != null && trip.budget_cents > 0 && budgetPct !== null && (
-          <div className="no-print rounded-xl border border-sandstone bg-white px-4 py-2.5 flex flex-wrap items-center gap-3 shadow-sm">
-            <span className="text-[11px] font-semibold text-slatewarm">Group Budget</span>
-            <div
-              role="progressbar"
-              aria-label="Group budget used"
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={Math.min(100, Math.round(budgetPct))}
-              aria-valuetext={`${budgetPct}% of budget used`}
-              className="flex-1 min-w-[120px] h-2 rounded-full bg-linen overflow-hidden"
-            >
-              <div
-                style={{ width: `${Math.min(100, budgetPct)}%` }}
-                className={cn(
-                  'h-full rounded-full transition-all duration-300',
-                  budgetPct > 100
-                    ? 'bg-rose-600'
-                    : budgetPct >= 85
-                      ? 'bg-amber-500'
-                      : 'bg-tealdeep-600'
-                )}
-              />
-            </div>
-            <span className="font-mono text-[11px] tabular-nums text-ink font-semibold">
-              {formatMoney(analytics.totalCents, trip.currency)} /{' '}
-              {formatMoney(trip.budget_cents, trip.currency)}{' '}
-              <span
-                className={cn(
-                  'font-normal',
-                  budgetPct > 100 ? 'text-rose-600 font-semibold' : 'text-stonewarm'
-                )}
-              >
-                ({budgetPct}%)
-              </span>
-            </span>
-          </div>
-        )}
+        <KpiSummaryStrip
+          trip={trip}
+          analytics={analytics}
+          expenseCount={expenses.length}
+          stopCount={stops.length}
+          memberCount={members.length}
+          currentMember={currentMember}
+          myBalance={myBalance ?? null}
+          budgetPct={budgetPct}
+          onSelectTab={setTab}
+        />
 
         {/* Desktop Segmented Tab Bar (WAI-ARIA tablist with arrow-key navigation) */}
         <div className="no-print hidden sm:flex items-center justify-between gap-3 border-b border-sandstone pb-3">
           <div
             role="tablist"
+            tabIndex={-1}
             aria-label="Trip workspace sections"
             className="inline-flex items-center gap-1 rounded-2xl border border-sandstone bg-white p-1 shadow-sm"
             onKeyDown={(e) => {

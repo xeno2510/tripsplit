@@ -285,22 +285,25 @@ export const Modal: React.FC<{
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-ink/45 backdrop-blur-[2px] p-0 sm:p-4 animate-fade-in"
-      onClick={onClose}
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby={titleId}
-      aria-describedby={subtitle ? subtitleId : undefined}
-    >
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 animate-fade-in">
+      <button
+        type="button"
+        tabIndex={-1}
+        aria-label={`Dismiss ${title}`}
+        onClick={onClose}
+        className="fixed inset-0 bg-ink/45 backdrop-blur-[2px] cursor-default focus:outline-none"
+      />
       <div
         ref={panelRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        aria-describedby={subtitle ? subtitleId : undefined}
         tabIndex={-1}
         className={cn(
-          'w-full bg-white rounded-t-2xl sm:rounded-2xl border border-sandstone shadow-elevated max-h-[92vh] flex flex-col animate-slide-up overflow-hidden focus:outline-none',
+          'relative z-10 w-full bg-white rounded-t-2xl sm:rounded-2xl border border-sandstone shadow-elevated max-h-[92vh] flex flex-col animate-slide-up overflow-hidden focus:outline-none',
           widths[maxWidth]
         )}
-        onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-4 px-5 py-4 border-b border-sandstone bg-alabaster/70">
           <div className="min-w-0">
@@ -328,6 +331,45 @@ export const Modal: React.FC<{
   );
 };
 
+export const ConfirmDialog: React.FC<{
+  open: boolean;
+  title: string;
+  message: string;
+  confirmLabel?: string;
+  cancelLabel?: string;
+  tone?: 'danger' | 'primary';
+  onCancel: () => void;
+  onConfirm: () => void;
+}> = ({
+  open,
+  title,
+  message,
+  confirmLabel = 'Confirm',
+  cancelLabel = 'Cancel',
+  tone = 'danger',
+  onCancel,
+  onConfirm,
+}) => (
+  <Modal open={open} onClose={onCancel} title={title} maxWidth="sm">
+    <div className="space-y-4">
+      <p className="text-sm text-slatewarm leading-relaxed">{message}</p>
+      <div className="flex justify-end gap-2 pt-1">
+        <Button type="button" variant="secondary" size="sm" onClick={onCancel}>
+          {cancelLabel}
+        </Button>
+        <Button
+          type="button"
+          variant={tone === 'danger' ? 'danger' : 'primary'}
+          size="sm"
+          onClick={onConfirm}
+        >
+          {confirmLabel}
+        </Button>
+      </div>
+    </div>
+  </Modal>
+);
+
 export const Drawer: React.FC<{
   open: boolean;
   onClose: () => void;
@@ -343,19 +385,22 @@ export const Drawer: React.FC<{
   if (!open) return null;
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex justify-end bg-ink/45 backdrop-blur-[2px] animate-fade-in"
-      onClick={onClose}
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby={titleId}
-      aria-describedby={subtitle ? subtitleId : undefined}
-    >
+    <div className="fixed inset-0 z-50 flex justify-end animate-fade-in">
+      <button
+        type="button"
+        tabIndex={-1}
+        aria-label={`Dismiss ${title}`}
+        onClick={onClose}
+        className="fixed inset-0 bg-ink/45 backdrop-blur-[2px] cursor-default focus:outline-none"
+      />
       <div
         ref={panelRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        aria-describedby={subtitle ? subtitleId : undefined}
         tabIndex={-1}
-        className="w-full max-w-lg bg-white h-full border-l border-sandstone shadow-elevated flex flex-col animate-slide-left focus:outline-none"
-        onClick={(e) => e.stopPropagation()}
+        className="relative z-10 w-full max-w-lg bg-white h-full border-l border-sandstone shadow-elevated flex flex-col animate-slide-left focus:outline-none"
       >
         <div className="flex items-start justify-between gap-4 px-5 py-4 border-b border-sandstone bg-alabaster/80">
           <div className="min-w-0">
